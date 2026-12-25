@@ -2,6 +2,8 @@
 
 Inventarliste für Lagerboxen, als Web-App fürs Handy. Die Liste liegt nur auf dem Gerät.
 
+**App:** https://weyne85.github.io/boxen-inventar/ (auf dem Handy in Chrome öffnen, Menü ⋮, "App installieren" bzw. "Zum Startbildschirm hinzufügen")
+
 ## Benutzen
 1. "+ Neue Box", dann Gegenstände tippen und Enter.
 2. "QR-Etiketten" drucken und auf die Boxen kleben.
