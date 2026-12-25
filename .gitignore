@@ -1,0 +1,3 @@
+# Sicherungen sind deine Inventarliste und gehören nie ins Repository
+boxen-inventar-*.json
+.claude/
