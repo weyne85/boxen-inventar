@@ -1,0 +1,10 @@
+services:
+  inventar:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:3000"
+    environment:
+      BACKUP_TOKEN: ${BACKUP_TOKEN:?Bitte BACKUP_TOKEN in der Datei .env setzen}
+    volumes:
+      - ./data:/data

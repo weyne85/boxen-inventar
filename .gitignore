@@ -1,3 +1,6 @@
 # Sicherungen sind deine Inventarliste und gehören nie ins Repository
 boxen-inventar-*.json
 .claude/
+# Zugangsschlüssel und Sicherungen des Servers
+.env
+data/

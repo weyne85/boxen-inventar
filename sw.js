@@ -1,8 +1,8 @@
 // Bei jeder Änderung an der App die Nummer erhöhen, sonst bleibt die alte Version auf dem Handy.
-const CACHE = 'boxen-inventar-v1';
+const CACHE = 'boxen-inventar-v2';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/store.js', 'js/search.js', 'js/backup.js', 'js/links.js', 'js/qr.js', 'js/scanner.js', 'js/dom.js',
+  'js/app.js', 'js/store.js', 'js/search.js', 'js/backup.js', 'js/links.js', 'js/qr.js', 'js/scanner.js', 'js/dom.js', 'js/sync.js',
   'vendor/qrcode.mjs', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
@@ -21,7 +21,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+  if (event.request.method !== 'GET' || new URL(event.request.url).pathname.includes('/api/')) return;
   event.respondWith(caches.open(CACHE).then(async (cache) =>
     (await cache.match(event.request, { ignoreSearch: true })) ?? fetch(event.request)));
 });

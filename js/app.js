@@ -1,4 +1,5 @@
 import { openStore } from './store.js';
+import { createSync } from './sync.js';
 import { searchItems } from './search.js';
 import { serializeBackup, parseBackup, needsBackup } from './backup.js';
 import { boxLink, parseBoxId, nextBoxNumber } from './links.js';
@@ -8,6 +9,8 @@ import { h, toast, openDialog, shrinkPhoto } from './dom.js';
 
 const view = document.getElementById('view');
 let store;
+let sync;
+let refreshServer = () => {};
 let data = { boxes: [], items: [] };
 let lastBackupAt = null;
 let searchQuery = '';
@@ -175,9 +178,11 @@ function homeView() {
         h('small', {}, [box.location, `${inside.length - out} drin`, out && `${out} draußen`].filter(Boolean).join(' · '))));
     });
     results.replaceChildren(
-      needsBackup(lastBackupAt, data.items.length > 0, Date.now())
+      needsBackup(Math.max(lastBackupAt ?? 0, sync.state().syncedAt ?? 0) || null, data.items.length > 0, Date.now())
         ? h('a', { class: 'warning', href: '#backup' }, 'Sicherung fällig: jetzt sichern')
         : '',
+      sync.state().error ? h('a', { class: 'warning', href: '#backup' }, `Homeserver-Sicherung: ${sync.state().error}`) : '',
+      sync.state().available && !data.boxes.length ? h('a', { class: 'button wide', href: '#backup' }, 'Vom Homeserver wiederherstellen') : '',
       cards.length ? h('ul', {}, cards) : h('p', { class: 'hint' }, 'Noch keine Box. Lege die erste an.'),
     );
   };
@@ -264,10 +269,10 @@ async function exportBackup() {
   toast('Sicherung in „Downloads“ gespeichert');
 }
 
-async function importBackup(file) {
+async function importBackup(read) {
   let backup;
   try {
-    backup = parseBackup(await file.text());
+    backup = parseBackup(await read());
   } catch (error) {
     toast(error.message);
     return;
@@ -280,11 +285,61 @@ async function importBackup(file) {
   toast('Sicherung wiederhergestellt');
 }
 
+const dateTime = (time) => new Date(time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+
+function serverSection() {
+  const status = h('p', { class: 'hint' });
+  const versions = h('ul');
+  const token = h('input', { type: 'password', autocomplete: 'off', required: true });
+  const section = h('section', { hidden: true },
+    h('h2', {}, 'Homeserver'),
+    h('form', {
+      onsubmit: async (event) => {
+        event.preventDefault();
+        const value = token.value;
+        token.value = '';
+        await sync.setToken(value);
+      },
+    }, h('label', {}, 'Zugangsschlüssel', token), h('button', { type: 'submit' }, 'Schlüssel speichern')),
+    status,
+    versions);
+
+  let shownFor;
+  refreshServer = async () => {
+    const { available, hasToken, pending, syncedAt, error } = sync.state();
+    section.hidden = !available;
+    if (!hasToken) {
+      status.textContent = 'Noch kein Schlüssel gespeichert.';
+      return;
+    }
+    status.textContent = error
+      ?? (pending ? 'Sicherung steht noch aus …'
+        : syncedAt ? `Automatisch gesichert: ${dateTime(syncedAt)}` : 'Bereit. Noch nichts hochgeladen.');
+    // Die Liste nur neu holen, wenn sich am Server etwas geändert haben kann.
+    const key = `${syncedAt}|${error}`;
+    if (key === shownFor) return;
+    shownFor = key;
+    try {
+      const list = await sync.list();
+      versions.replaceChildren(...list.map((entry) => h('li', { class: 'item' },
+        h('span', { class: 'item-main' }, h('span', {},
+          h('strong', {}, dateTime(entry.savedAt)),
+          h('small', {}, `Boxen: ${entry.boxes} · Gegenstände: ${entry.items}`))),
+        h('button', { type: 'button', onclick: () => importBackup(() => sync.download(entry.name)) }, 'Holen'))));
+    } catch (problem) {
+      versions.replaceChildren();
+      status.textContent = problem.message;
+    }
+  };
+  refreshServer();
+  return section;
+}
+
 function backupView() {
   const file = h('input', {
     type: 'file', accept: '.json,application/json',
     onchange: async () => {
-      if (file.files[0]) await importBackup(file.files[0]);
+      if (file.files[0]) await importBackup(() => file.files[0].text());
       file.value = '';
     },
   });
@@ -296,6 +351,7 @@ function backupView() {
     h('p', { class: 'hint' }, lastBackupAt ? `Letzte Sicherung: ${new Date(lastBackupAt).toLocaleDateString('de-DE')}` : 'Noch nie gesichert.'),
     h('button', { type: 'button', class: 'wide', onclick: exportBackup }, 'Jetzt sichern'),
     h('label', {}, 'Sicherung wiederherstellen', file),
+    serverSection(),
   );
 }
 
@@ -313,6 +369,7 @@ function render() {
   cleanup();
   cleanup = () => {};
   updateLists = () => {};
+  refreshServer = () => {};
   document.querySelectorAll('dialog').forEach((dialog) => dialog.close());
 
   const hash = location.hash;
@@ -330,10 +387,23 @@ addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
 
 try {
   store = await openStore();
+  sync = createSync({ store, onChange: () => { updateLists(); refreshServer(); } });
+  // Jede Änderung an der Liste stößt die Server-Sicherung an.
+  for (const method of ['putBox', 'putItem', 'deleteItem', 'deleteBox', 'replaceAll']) {
+    const write = store[method];
+    store[method] = async (...args) => {
+      await write(...args);
+      await sync.markDirty();
+    };
+  }
   await reload();
   render();
+  // Nicht abwarten: Ein langsamer Server darf die App nicht aufhalten.
+  sync.init();
+  addEventListener('online', () => sync.flush());
 } catch {
   view.replaceChildren(h('p', { class: 'warning' }, 'Der Speicher dieses Browsers ist nicht verfügbar (z. B. im Inkognito-Modus).'));
 }
 
-navigator.serviceWorker?.register('./sw.js');
+// Ohne Service Worker läuft die App trotzdem, nur nicht offline.
+navigator.serviceWorker?.register('./sw.js').catch(() => {});
